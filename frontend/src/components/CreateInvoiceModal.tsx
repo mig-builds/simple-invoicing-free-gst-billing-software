@@ -363,7 +363,7 @@ export default function CreateInvoiceModal({
                     value={dueDateMode}
                     onChange={(e) => setDueDateMode(e.target.value as DueDateMode)}
                   >
-                    <option value="none">No due date</option>
+                    <option value="none">Due on the invoice date</option>
                     <option value="exact">Choose exact date</option>
                     <option value="days">Set days from invoice date</option>
                   </select>

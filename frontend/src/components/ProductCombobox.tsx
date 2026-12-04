@@ -4,14 +4,23 @@ import api from '../api/client';
 import type { Product } from '../types/api';
 import { focusLeftCombobox } from './comboboxFocus';
 import ComboboxCreateRow from './ComboboxCreateRow';
-import { createOption, enterAction, labelForValueChange, reachableRows } from './productComboboxCreate';
+import { createOption, enterAction, filtersOnFocus, labelForValueChange, reachableRows } from './productComboboxCreate';
+import { matchTypedItem, productsContaining } from './typedItemMatch';
 
 type ProductComboboxProps = {
   id: string;
   products: Product[];
   value: string; // product id as string
-  onChange: (productId: string, product: Product) => void;
+  /** `how`: 'list' when the person picked it, 'typed' when the box picked an exact name it was left with. */
+  onChange: (productId: string, product: Product, how: 'list' | 'typed') => void;
   onQueryChange?: (query: string) => void;
+  /**
+   * Called when the box is left holding typed text that picked nothing (no
+   * single exact match), so the page can say the name isn't saved (#1297).
+   */
+  onLeaveUnpicked?: (text: string) => void;
+  /** Pushes the open list this many px further down, clear of a one-line message under the box (#1297). A parent can override it with the CSS variable --combobox-list-offset (e.g. 0px where the message sits beside the box). */
+  listOffset?: number;
   /**
    * Opt-in clear button, shown only once a product is selected. Omit it where
    * the selection is required (invoice line items).
@@ -30,7 +39,7 @@ type ProductComboboxProps = {
   placeholder?: string;
 };
 
-export default function ProductCombobox({ id, products, value, onChange, onQueryChange, onClear, onCreateNew, noun = 'product', required, placeholder = 'Search by name or SKU…' }: ProductComboboxProps) {
+export default function ProductCombobox({ id, products, value, onChange, onQueryChange, onLeaveUnpicked, listOffset = 0, onClear, onCreateNew, noun = 'product', required, placeholder = 'Search by name or SKU…' }: ProductComboboxProps) {
   const selectedProduct = products.find((p) => String(p.id) === value);
   const [query, setQuery] = useState(selectedProduct ? `${selectedProduct.name} (${selectedProduct.sku})` : '');
   const [open, setOpen] = useState(false);
@@ -62,18 +71,13 @@ export default function ProductCombobox({ id, products, value, onChange, onQuery
   }, [required, value]);
 
   // On blur, a typed name or SKU that exactly matches one product selects it.
+  // Anything else typed is handed to the page (#1297).
   function handleBlur() {
     if (value) return;
-    const typed = query.trim().toLowerCase();
-    if (!typed) return;
-    const pool = [...(serverResults ?? []), ...products];
-    const matches = pool.filter((p) =>
-      p.name.trim().toLowerCase() === typed
-      || p.sku.trim().toLowerCase() === typed
-      || `${p.name} (${p.sku})`.toLowerCase() === typed,
-    );
-    const unique = new Map(matches.map((p) => [p.id, p]));
-    if (unique.size === 1) handleSelect([...unique.values()][0]);
+    if (!query.trim()) return;
+    const match = matchTypedItem(query, [...(serverResults ?? []), ...products]);
+    if (match.kind === 'exact') handleSelect(match.product, 'typed');
+    else onLeaveUnpicked?.(query);
   }
 
   // Cleanup debounce timer on unmount
@@ -87,7 +91,7 @@ export default function ProductCombobox({ id, products, value, onChange, onQuery
     ? serverResults !== null
       ? serverResults
       : searching && query.trim() !== ''
-        ? products.filter((p) => `${p.name} ${p.sku}`.toLowerCase().includes(query.toLowerCase()))
+        ? productsContaining(query, products)
         : products
     : [];
 
@@ -115,7 +119,11 @@ export default function ProductCombobox({ id, products, value, onChange, onQuery
     setOpen(true);
     setActiveIndex(-1);
     onQueryChange?.(val);
+    searchServer(val);
+  }
 
+  /* The server search for the text, 250 ms after the last key (or the focus). */
+  function searchServer(val: string) {
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     if (val.trim() === '') {
       latestRequest.current += 1;
@@ -140,7 +148,7 @@ export default function ProductCombobox({ id, products, value, onChange, onQuery
     }, 250);
   }
 
-  function handleSelect(product: Product) {
+  function handleSelect(product: Product, how: 'list' | 'typed' = 'list') {
     latestRequest.current += 1;
     setQuery(`${product.name} (${product.sku})`);
     setOpen(false);
@@ -148,7 +156,7 @@ export default function ProductCombobox({ id, products, value, onChange, onQuery
     setSearching(false);
     setServerResults(null);
     setTyped(false);
-    onChange(String(product.id), product);
+    onChange(String(product.id), product, how);
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -208,6 +216,18 @@ export default function ProductCombobox({ id, products, value, onChange, onQuery
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [value, products]);
 
+  /* A box left with typed text (not a picked item's label) opens on the items
+     that match it, not on every product (#1297, as #1252 for the customer box). */
+  function handleFocus() {
+    const filter = filtersOnFocus(query, selectedProduct ? `${selectedProduct.name} (${selectedProduct.sku})` : null);
+    setOpen(true);
+    setSearching(filter);
+    setTyped(false);
+    setActiveIndex(-1);
+    inputRef.current?.select();
+    if (filter) searchServer(query);
+  }
+
   const listboxId = `${id}-listbox`;
   const showClear = Boolean(onClear && value);
   const noMatchLine = searching && query.trim() !== '';
@@ -252,7 +272,7 @@ export default function ProductCombobox({ id, products, value, onChange, onQuery
         aria-activedescendant={activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined}
         value={query}
         onChange={handleInputChange}
-        onFocus={() => { setOpen(true); setSearching(false); setTyped(false); inputRef.current?.select(); }}
+        onFocus={handleFocus}
         onKeyDown={handleKeyDown}
         onBlur={handleBlur}
         placeholder={placeholder}
@@ -278,7 +298,7 @@ export default function ProductCombobox({ id, products, value, onChange, onQuery
           className="combobox__list"
           style={{
             position: 'absolute',
-            top: '100%',
+            top: listOffset ? `calc(100% + var(--combobox-list-offset, ${listOffset}px))` : '100%',
             left: 0,
             right: 0,
             zIndex: 50,
@@ -321,7 +341,7 @@ export default function ProductCombobox({ id, products, value, onChange, onQuery
         <div
           style={{
             position: 'absolute',
-            top: '100%',
+            top: listOffset ? `calc(100% + var(--combobox-list-offset, ${listOffset}px))` : '100%',
             left: 0,
             right: 0,
             zIndex: 50,
