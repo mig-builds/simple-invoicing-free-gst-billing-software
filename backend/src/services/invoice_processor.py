@@ -383,7 +383,7 @@ class InvoiceProcessor:
             (
                 item.product_id, stored_gst_rate(item.gst_rate),
                 Decimal(str(item.quantity)), Decimal(str(item.unit_price)),
-                getattr(item, "discount_type", None),
+                getattr(item, "discount_type", None) if getattr(item, "discount_value", None) else None,
                 Decimal(str(getattr(item, "discount_value", None) or 0)),
             )
             for item in items
@@ -407,7 +407,8 @@ class InvoiceProcessor:
                 continue
             price = Decimal(str(item.unit_price if item.unit_price is not None else product.price))
             signature = (
-                product.id, rate, quantity, price, getattr(item, "discount_type", None),
+                product.id, rate, quantity, price,
+                getattr(item, "discount_type", None) if getattr(item, "discount_value", None) else None,
                 Decimal(str(getattr(item, "discount_value", None) or 0)),
             )
             if remaining[signature]:

@@ -262,3 +262,42 @@ def test_purchase_update_keeps_bad_rate_with_warning(client, setup):
     result = ok(client.put(f"/api/invoices/{invoice['id']}", json=payload))
     assert result["items"][0]["gst_rate"] == 17.99
     assert "supplier's rate was kept" in result["warnings"][0]
+
+
+@pytest.mark.parametrize("stored_type", [None, "percentage", "net"])
+@pytest.mark.parametrize("stored_value", [None, 0])
+@pytest.mark.parametrize("submitted_type", [None, "percentage", "net"])
+@pytest.mark.parametrize("submitted_value", [None, 0])
+def test_legacy_sale_zero_discount_representation_can_change(
+    client, setup, db_session, stored_type, stored_value, submitted_type, submitted_value,
+):
+    ledger, product, invoice = legacy_sale(client, setup, db_session)
+    item = db_session.get(InvoiceItem, invoice["items"][0]["id"])
+    item.discount_type = stored_type
+    item.discount_value = stored_value
+    db_session.commit()
+    due_date = (date.today() + timedelta(days=30)).isoformat()
+    payload = invoice_payload(ledger, product, due_date=due_date)
+    payload["items"][0].update(
+        gst_rate=17.99, discount_type=submitted_type, discount_value=submitted_value,
+    )
+    result = ok(client.put(f"/api/invoices/{invoice['id']}", json=payload))
+    assert result["due_date"].startswith(due_date)
+    assert result["items"][0]["gst_rate"] == 17.99
+
+
+@pytest.mark.parametrize("submitted_type,submitted_value", [("net", 5), ("percentage", 0)])
+def test_legacy_sale_real_discount_changes_still_refused(
+    client, setup, db_session, submitted_type, submitted_value,
+):
+    ledger, product, invoice = legacy_sale(client, setup, db_session)
+    item = db_session.get(InvoiceItem, invoice["items"][0]["id"])
+    item.discount_type = "percentage"
+    item.discount_value = 5
+    db_session.commit()
+    payload = invoice_payload(ledger, product)
+    payload["items"][0].update(
+        gst_rate=17.99, discount_type=submitted_type, discount_value=submitted_value,
+    )
+    response = client.put(f"/api/invoices/{invoice['id']}", json=payload)
+    assert response.status_code == 400, response.text
