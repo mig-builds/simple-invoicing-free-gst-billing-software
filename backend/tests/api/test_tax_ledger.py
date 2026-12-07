@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 from fastapi import HTTPException
 
 from src.api.routes.ledgers import _doc_range, _doc_ranges, get_tax_ledger, gstr1_export_csv, gstr1_export_json, gstr1_summary, gstr1_validate
+from src.api.routes.gstr3b import gstr3b_worksheet
 from src.db.base import Base
 from src.models.buyer import Buyer
 from src.models.company import CompanyProfile
@@ -2561,3 +2562,42 @@ def test_gstr1_files_a_note_on_a_sale_whatever_its_direction_says(db_session):
     row = _export_json_data(db_session, user, company, *OCT_2026)["b2cs"][0]
 
     assert row["txval"] == 40000.0
+
+
+def test_returned_sales_do_not_pay_another_head_in_both_reports(db_session):
+    user, ledger = _seed_basics(db_session)
+    original = _add_invoice_with_item(
+        db_session, ledger, user, voucher_type="sales", invoice_number="S-JULY",
+        when=datetime(2026, 7, 10), gst_rate=18,
+        taxable_amount=10000, cgst_amount=900, sgst_amount=900, igst_amount=0,
+    )
+    note = _add_credit_note_item(
+        db_session, user, ledger, original, number="CN-AUGUST",
+        when=datetime(2026, 8, 5), gst_rate=18,
+        taxable_amount=10000, cgst_amount=900, sgst_amount=900, igst_amount=0,
+    )
+    note.credit_note_date = datetime(2026, 8, 5)
+    _add_invoice_with_item(
+        db_session, ledger, user, voucher_type="sales", invoice_number="S-AUGUST",
+        when=datetime(2026, 8, 6), gst_rate=18,
+        taxable_amount=5000, cgst_amount=0, sgst_amount=0, igst_amount=900,
+    )
+    db_session.commit()
+    ledger_result = get_tax_ledger(
+        from_date=date(2026, 8, 1), to_date=date(2026, 8, 31),
+        voucher_type=None, gst_rate=None, db=db_session, _=user,
+    ).liability
+    worksheet = gstr3b_worksheet(
+        from_date=date(2026, 8, 1), to_date=date(2026, 8, 31), db=db_session,
+        current_user=user, active_company=_make_company(gst="27AAPFU0939F1ZV"),
+    )
+    for result in [ledger_result, worksheet.setoff]:
+        heads = {line.head: line for line in result.lines} if hasattr(result, "lines") else {
+            head: getattr(result, head) for head in ("cgst", "sgst", "igst")
+        }
+        assert heads["cgst"].output_tax == -900
+        assert heads["sgst"].output_tax == -900
+        assert heads["igst"].payable == 900
+        assert sum(head.credit_carried_forward for head in heads.values()) == 0
+    assert ledger_result.payable == 900
+    assert worksheet.setoff.total_payable == 900
