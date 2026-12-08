@@ -111,6 +111,17 @@ def test_negative_input_becomes_liability():
     assert_balanced(r)
 
 
+def test_negative_output_does_not_offset_negative_input_in_the_same_head():
+    r = run(out=(-40, 0, 0), inp=(-30, 0, 0))
+    assert r.cgst.output_tax == -40
+    assert r.cgst.input_credit == -30
+    assert r.cgst.payable == 30
+    assert r.cgst.credit_used == 0
+    assert sum(getattr(r, head).payable for head in HEADS) == 30
+    assert sum(getattr(r, head).credit_carried_forward for head in HEADS) == 0
+    assert_balanced(r)
+
+
 def test_missing_keys_count_as_zero():
     r = compute_setoff({"igst": 10}, {"cgst": 10})
     assert r.igst.payable == 0

@@ -508,7 +508,6 @@ def test_notes_above_sales_are_reported_and_handled_as_setoff_defines():
     assert _warning(sheet, "negative_output") is not None
 
 
-
 def test_returned_sales_do_not_pay_tax_on_another_head():
     sheet = _sheet(
         [_invoice(_line(5000, inter=True))],

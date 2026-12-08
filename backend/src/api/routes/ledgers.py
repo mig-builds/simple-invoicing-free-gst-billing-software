@@ -645,9 +645,9 @@ def _build_tax_liability(entries: list[TaxLedgerEntry]) -> TaxLiability:
     """What actually has to be paid, after input credit is set off.
 
     Output tax is what sales collected and input credit what purchases paid,
-    each net of its own credit notes. A head whose net runs backwards crosses
-    over: an output reversal beyond the output itself becomes credit, and an
-    input reversal beyond the input becomes liability.
+    each net of its own credit notes. A sales credit note beyond a head's
+    output leaves that output negative: it stays visible but is not input
+    credit. An input reversal beyond the input becomes liability.
 
     Set-off follows s.49(5), 49A, 49B and r.88A and is done by
     `compute_setoff`: IGST credit pays IGST first, then CGST or SGST in
